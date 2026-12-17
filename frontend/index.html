@@ -1,0 +1,183 @@
+﻿<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NotaFlow — Pencatatan Transaksi UMKM</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 820px; margin: 2rem auto; padding: 0 1rem; color: #1e293b; background: #f8fafc; }
+    section { background: #fff; padding: 1.5rem; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); margin-bottom: 1.5rem; }
+    label { display: block; font-weight: 600; margin-top: 0.75rem; }
+    input, select, button { width: 100%; padding: 0.6rem; margin-top: 0.25rem; border: 1px solid #cbd5e1; border-radius: 6px; box-sizing: border-box; }
+    button { background: #0f172a; color: #fff; font-weight: 600; cursor: pointer; margin-top: 1rem; border: none; }
+    button:hover { background: #334155; }
+    .btn-danger { background: #dc2626; width: auto; padding: 0.3rem 0.7rem; margin: 0; }
+    .file-input { width: 170px; padding: 0.25rem; font-size: 0.85rem; margin: 0; }
+    table { width: 100%; border-collapse: collapse; margin-top: 1rem; }
+    th, td { text-align: left; padding: 0.6rem; border-bottom: 1px solid #e2e8f0; vertical-align: middle; }
+    .alert { color: #dc2626; font-weight: 600; }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>NotaFlow</h1>
+    <p>Sistem Kasir &amp; Invoice UMKM</p>
+  </header>
+
+  <main>
+    <section id="login-section">
+      <h2>Masuk ke Toko</h2>
+      <form id="login-form">
+        <label for="username">Username</label>
+        <input id="username" required />
+        <label for="password">Password</label>
+        <input id="password" type="password" required />
+        <button type="submit">Login</button>
+        <p id="login-msg" class="alert" role="alert"></p>
+      </form>
+    </section>
+
+    <div id="app-section" class="hidden">
+      <section>
+        <h2>Ringkasan Omzet (Khusus Owner)</h2>
+        <p id="summary-box">Memuat data...</p>
+      </section>
+
+      <section>
+        <h2>Buat Invoice Baru</h2>
+        <form id="invoice-form">
+          <label for="product-select">Pilih Produk</label>
+          <select id="product-select" required></select>
+          <label for="qty">Jumlah Beli</label>
+          <input id="qty" type="number" min="1" value="1" required />
+          <button type="submit">Simpan Transaksi</button>
+          <p id="invoice-msg" class="alert" role="alert"></p>
+        </form>
+      </section>
+
+      <section>
+        <h2>Riwayat Invoice</h2>
+        <table>
+          <thead>
+            <tr><th>ID</th><th>Total</th><th>Waktu</th><th>Bukti Transfer</th><th>Aksi</th></tr>
+          </thead>
+          <tbody id="invoice-list"></tbody>
+        </table>
+      </section>
+    </div>
+  </main>
+
+  <script>
+    const API = "http://127.0.0.1:8000";
+    let token = "";
+
+    document.getElementById("login-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const body = new URLSearchParams({
+        username: document.getElementById("username").value,
+        password: document.getElementById("password").value
+      });
+      const res = await fetch(`${API}/auth/login`, { method: "POST", body });
+      const msg = document.getElementById("login-msg");
+      if (res.status === 429) {
+        msg.textContent = "Terlalu banyak percobaan login. Tunggu 1 menit.";
+        return;
+      }
+      if (!res.ok) {
+        msg.textContent = "Username atau password salah.";
+        return;
+      }
+      const data = await res.json();
+      token = data.access_token;
+      document.getElementById("login-section").classList.add("hidden");
+      document.getElementById("app-section").classList.remove("hidden");
+      loadDashboard();
+    });
+
+    async function loadDashboard() {
+      const headers = { Authorization: `Bearer ${token}` };
+
+      const prodRes = await fetch(`${API}/products`, { headers });
+      const products = await prodRes.json();
+      document.getElementById("product-select").innerHTML = products
+        .map(p => `<option value="${p.id}">${p.name} — Rp ${p.price.toLocaleString("id-ID")} (Stok: ${p.stock})</option>`)
+        .join("");
+
+      const sumRes = await fetch(`${API}/reports/summary`, { headers });
+      if (sumRes.ok) {
+        const s = await sumRes.json();
+        document.getElementById("summary-box").textContent =
+          `Total Transaksi: ${s.total_transaksi} | Total Omzet: Rp ${s.total_omzet.toLocaleString("id-ID")} (sumber: ${s.source})`;
+      } else {
+        document.getElementById("summary-box").textContent = "Akses laporan omzet dibatasi hanya untuk Owner.";
+      }
+
+      const invRes = await fetch(`${API}/invoices`, { headers });
+      const invoices = await invRes.json();
+      document.getElementById("invoice-list").innerHTML = invoices
+        .map(i => `<tr>
+          <td>#${i.id}</td>
+          <td>Rp ${i.total.toLocaleString("id-ID")}</td>
+          <td>${new Date(i.created_at).toLocaleString("id-ID")}</td>
+          <td>
+            ${i.proof_url
+              ? `<a href="${i.proof_url}" target="_blank" rel="noopener">Lihat Bukti</a>`
+              : `<input class="file-input" type="file" accept="image/jpeg,image/png,application/pdf" onchange="uploadProof(${i.id}, this)" />`}
+          </td>
+          <td><button class="btn-danger" onclick="deleteInvoice(${i.id})">Hapus</button></td>
+        </tr>`).join("");
+    }
+
+    document.getElementById("invoice-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const res = await fetch(`${API}/invoices`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          product_id: Number(document.getElementById("product-select").value),
+          qty: Number(document.getElementById("qty").value)
+        })
+      });
+      const msg = document.getElementById("invoice-msg");
+      if (!res.ok) {
+        const err = await res.json();
+        msg.textContent = err.detail || "Gagal menyimpan transaksi";
+        return;
+      }
+      msg.textContent = "";
+      loadDashboard();
+    });
+
+    async function uploadProof(id, input) {
+      const file = input.files[0];
+      if (!file) return;
+      const formData = new FormData();
+      formData.append("file", file);
+      const res = await fetch(`${API}/invoices/${id}/proof`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
+        body: formData
+      });
+      if (!res.ok) {
+        const err = await res.json();
+        alert(err.detail || "Gagal mengunggah bukti transfer");
+        return;
+      }
+      loadDashboard();
+    }
+
+    async function deleteInvoice(id) {
+      const res = await fetch(`${API}/invoices/${id}`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      if (res.status === 403) {
+        alert("Ditolak (403): Hanya Owner yang boleh menghapus invoice!");
+        return;
+      }
+      loadDashboard();
+    }
+  </script>
+</body>
+</html>

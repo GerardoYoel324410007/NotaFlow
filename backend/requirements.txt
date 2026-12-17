@@ -1,0 +1,11 @@
+fastapi
+uvicorn
+psycopg2-binary
+pydantic
+python-dotenv
+bcrypt
+pyjwt
+slowapi
+boto3
+sentry-sdk
+python-multipart
