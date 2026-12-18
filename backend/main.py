@@ -76,6 +76,9 @@ def require_owner(user: dict = Depends(get_current_user)):
     if user.get("role") != "Owner":
         raise HTTPException(status_code=403, detail="Akses ditolak: Khusus Owner")
     return user
+@app.get("/")
+def root():
+    return {"message": "NotaFlow API aktif", "docs": "/docs", "health": "/health"}
 
 @app.get("/health")
 def health_check():
